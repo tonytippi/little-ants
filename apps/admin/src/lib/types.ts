@@ -278,6 +278,8 @@ export interface SchoolInvite {
   email: string;
   schoolRole: SchoolRole | null;
   createdAt: string;
+  /** Active classes of this school the person teaches once they first sign in. */
+  assignments: { class: { id: string; name: string } }[];
 }
 
 export interface SchoolStaff {
@@ -300,6 +302,8 @@ interface ClassBase {
   level: { id: string; number: number; name: string };
   currentUnit: { id: string; code: string; title: string } | null;
   teachers: { user: { id: string; name: string; email: string } }[];
+  /** Invited teachers who have not signed in yet. */
+  invitedTeachers: { invite: { id: string; email: string } }[];
 }
 
 export interface ClassSummary extends ClassBase {

@@ -137,6 +137,7 @@ export class OrgController {
         level: { select: { id: true, number: true, name: true } },
         currentUnit: { select: { id: true, code: true, title: true } },
         teachers: { select: { user: { select: { id: true, name: true, email: true } } } },
+        invitedTeachers: { select: { invite: { select: { id: true, email: true } } } },
         _count: { select: { enrollments: { where: { endedOn: null } } } },
       },
       orderBy: [{ status: 'asc' }, { name: 'asc' }],
@@ -158,6 +159,7 @@ export class OrgController {
           select: { id: true, startedOn: true, endedOn: true, unit: { select: { code: true, title: true } } },
         },
         teachers: { select: { user: { select: { id: true, name: true, email: true } } } },
+        invitedTeachers: { select: { invite: { select: { id: true, email: true } } } },
         enrollments: {
           orderBy: [{ endedOn: { sort: 'desc', nulls: 'first' } }, { student: { displayName: 'asc' } }],
           select: { id: true, startedOn: true, endedOn: true, endReason: true, student: true },
@@ -199,7 +201,8 @@ export class OrgController {
     return this.db.class.update({ where: { id }, data: body });
   }
 
-  /** Teachers of a class; they must work at the class's school. */
+  /** Teachers of a class: people who work at the class's school, and people invited to it who have not
+   * signed in yet. */
   @Put('classes/:id/teachers')
   async setTeachers(
     @CurrentUser() user: StaffUser,
@@ -210,7 +213,27 @@ export class OrgController {
     const members = await this.db.schoolStaff.count({ where: { schoolId, userId: { in: body.userIds } } });
     if (members !== new Set(body.userIds).size)
       throw new BadRequestException('Teachers must work at this school');
+    const { inviteIds } = body;
+    if (inviteIds) {
+      const invites = await this.db.staffInvite.count({
+        where: { id: { in: inviteIds }, schoolId, acceptedAt: null },
+      });
+      if (invites !== new Set(inviteIds).size)
+        throw new BadRequestException('Invited teachers must have an open invite to this school');
+    }
     await this.db.$transaction([
+      ...(inviteIds
+        ? [
+            this.db.inviteAssignment.deleteMany({ where: { classId: id, inviteId: { notIn: inviteIds } } }),
+            ...inviteIds.map((inviteId) =>
+              this.db.inviteAssignment.upsert({
+                where: { inviteId_classId: { inviteId, classId: id } },
+                update: {},
+                create: { inviteId, classId: id },
+              }),
+            ),
+          ]
+        : []),
       this.db.teacherAssignment.deleteMany({ where: { classId: id, userId: { notIn: body.userIds } } }),
       ...body.userIds.map((userId) =>
         this.db.teacherAssignment.upsert({
@@ -220,7 +243,7 @@ export class OrgController {
         }),
       ),
     ]);
-    await audit(this.db, user.id, 'class-teachers', id, { userIds: body.userIds });
+    await audit(this.db, user.id, 'class-teachers', id, { userIds: body.userIds, inviteIds });
     return this.db.teacherAssignment.findMany({ where: { classId: id }, select: { userId: true } });
   }
 

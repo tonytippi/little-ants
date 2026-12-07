@@ -8,6 +8,7 @@ import { EmptyState, ErrorNotice, Spinner } from '@little-ants/ui/feedback';
 import { Select, TextInput } from '@little-ants/ui/field';
 import { ClassActions } from '../../../components/classes/class-actions';
 import { ClassForm, type ClassCreateValues } from '../../../components/classes/class-form';
+import { classTeachers } from '../../../components/classes/class-teachers';
 import { ClassStatusBadge } from '../../../components/classes/class-status-badge';
 import { DataTable, ListCount, Toolbar, type Column } from '../../../components/data-table';
 import { Dialog } from '../../../components/dialog';
@@ -28,7 +29,7 @@ interface Filters {
   search: string;
   campusId: string;
   levelId: string;
-  /** A teacher's user id, NO_TEACHER, or '' for any. */
+  /** A teacher's user id or invite id, NO_TEACHER, or '' for any. */
   teacherId: string;
   status: Status;
 }
@@ -41,7 +42,7 @@ export default function ClassesPage() {
 
 function matches(item: ClassSummary, filters: Filters): boolean {
   const term = filters.search.trim().toLowerCase();
-  const teacherIds = item.teachers.map((teacher) => teacher.user.id);
+  const teacherIds = classTeachers(item).map((teacher) => teacher.id);
   return (
     (!term || item.name.toLowerCase().includes(term)) &&
     (!filters.campusId || item.campus.id === filters.campusId) &&
@@ -169,8 +170,10 @@ function ClassFilters({
   classes: ClassSummary[];
 }) {
   const teachers = [
-    ...new Map(classes.flatMap((item) => item.teachers.map(({ user }) => [user.id, user]))).values(),
-  ].sort((a, b) => a.name.localeCompare(b.name));
+    ...new Map(
+      classes.flatMap((item) => classTeachers(item).map((teacher) => [teacher.id, teacher])),
+    ).values(),
+  ].sort((a, b) => Number(a.invited) - Number(b.invited) || a.name.localeCompare(b.name));
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
   const filtered = Object.entries(NO_FILTERS).some(([key, value]) => filters[key as keyof Filters] !== value);
 
@@ -217,7 +220,7 @@ function ClassFilters({
         <option value={NO_TEACHER}>No teacher yet</option>
         {teachers.map((teacher) => (
           <option key={teacher.id} value={teacher.id}>
-            {teacher.name}
+            {teacher.invited ? `${teacher.name} (invited)` : teacher.name}
           </option>
         ))}
       </Select>
@@ -265,14 +268,20 @@ const COLUMNS: Column<ClassSummary>[] = [
   },
   {
     header: 'Teachers',
-    cell: (item) =>
-      item.teachers.length ? (
-        <span className="text-bark-500">{item.teachers.map((teacher) => teacher.user.name).join(', ')}</span>
+    cell: (item) => {
+      const teachers = classTeachers(item);
+      return teachers.length ? (
+        <span className="text-bark-500">
+          {teachers
+            .map((teacher) => (teacher.invited ? `${teacher.name} (invited)` : teacher.name))
+            .join(', ')}
+        </span>
       ) : item.status === 'ACTIVE' ? (
         <span className="text-xs font-semibold text-ant-600">none yet</span>
       ) : (
         '—'
-      ),
+      );
+    },
   },
   { header: 'Children', cell: (item) => item._count.enrollments },
 ];

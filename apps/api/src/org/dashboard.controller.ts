@@ -94,7 +94,9 @@ export class DashboardController {
       this.db.schoolStaff.count({ where: { schoolId } }),
       this.db.student.count({ where: { ...inClass, consentAt: null } }),
       this.db.student.count({ where: { ...inClass, parents: { none: {} } } }),
-      this.db.class.count({ where: { ...activeClass, teachers: { none: {} } } }),
+      this.db.class.count({
+        where: { ...activeClass, teachers: { none: {} }, invitedTeachers: { none: {} } },
+      }),
       this.db.class.count({ where: { ...activeClass, currentUnitId: null } }),
       this.db.listeningLog.findMany({
         where: { playedOn: { gte: start, lte: end }, student: inClass },

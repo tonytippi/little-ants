@@ -92,7 +92,11 @@ export const studentInput = studentBase.extend({
 export const studentUpdate = studentBase.partial();
 export const moveStudentInput = z.object({ classId: id });
 
-export const teacherAssignmentInput = z.object({ userIds: z.array(id).max(50) });
+/** Signed-in teachers by user id; invited teachers by invite id, left as they are when omitted. */
+export const teacherAssignmentInput = z.object({
+  userIds: z.array(id).max(50),
+  inviteIds: z.array(id).max(50).optional(),
+});
 /** The active classes of the school one teacher teaches; the others' assignments there end. */
 export const staffClassesInput = z.object({ classIds: z.array(id).max(200) });
 

@@ -48,19 +48,28 @@ export async function assertInvited(prisma: PrismaClient, email: string): Promis
   if (!invite) throw new NotInvitedError();
 }
 
-/** Give a new user the roles and school membership from their invite and mark the invite as used. */
+/** Give a new user the roles, school membership and classes from their invite and mark the invite as used. */
 export async function acceptInvite(prisma: PrismaClient, userId: string, email: string): Promise<void> {
-  const invite = await prisma.staffInvite.findUnique({ where: { email: email.toLowerCase() } });
+  const invite = await prisma.staffInvite.findUnique({
+    where: { email: email.toLowerCase() },
+    include: { assignments: { select: { classId: true } } },
+  });
   if (!invite) return;
+  const joinsSchool = Boolean(invite.schoolId && invite.schoolRole);
   await prisma.$transaction([
     prisma.user.update({ where: { id: userId }, data: { roles: invite.roles } }),
-    ...(invite.schoolId && invite.schoolRole
+    ...(joinsSchool
       ? [
           prisma.schoolStaff.create({
-            data: { userId, schoolId: invite.schoolId, role: invite.schoolRole },
+            data: { userId, schoolId: invite.schoolId!, role: invite.schoolRole! },
+          }),
+          prisma.teacherAssignment.createMany({
+            data: invite.assignments.map(({ classId }) => ({ userId, classId })),
+            skipDuplicates: true,
           }),
         ]
       : []),
+    prisma.inviteAssignment.deleteMany({ where: { inviteId: invite.id } }),
     prisma.staffInvite.update({ where: { id: invite.id }, data: { acceptedAt: new Date() } }),
     prisma.auditLog.create({ data: { actorId: userId, action: 'invite-accepted', target: email } }),
   ]);

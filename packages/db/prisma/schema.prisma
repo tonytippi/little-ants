@@ -187,16 +187,30 @@ model Verification {
 /// Staff can sign in only after an admin invites their email.
 /// An email allowed to sign up, with the HQ roles and/or the school role it gets on first sign-in.
 model StaffInvite {
-  id          String      @id @default(cuid())
-  email       String      @unique
-  roles       Role[]      @default([])
+  id          String             @id @default(cuid())
+  email       String             @unique
+  roles       Role[]             @default([])
   schoolId    String?
-  school      School?     @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  school      School?            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   schoolRole  SchoolRole?
   invitedById String?
-  invitedBy   User?       @relation("InvitedBy", fields: [invitedById], references: [id])
+  invitedBy   User?              @relation("InvitedBy", fields: [invitedById], references: [id])
   acceptedAt  DateTime?
-  createdAt   DateTime    @default(now())
+  createdAt   DateTime           @default(now())
+  /// Classes the invited person teaches once they first sign in.
+  assignments InviteAssignment[]
+}
+
+/// A class chosen for an invited teacher before their first sign-in; it becomes a TeacherAssignment then.
+model InviteAssignment {
+  id       String      @id @default(cuid())
+  inviteId String
+  invite   StaffInvite @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  classId  String
+  class    Class       @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@unique([inviteId, classId])
+  @@index([classId])
 }
 
 model AuditLog {
@@ -269,33 +283,35 @@ enum ClassStatus {
 
 /// A group of children that works through units one after another (one unit at a time).
 model Class {
-  id            String              @id @default(cuid())
-  campusId      String
-  campus        Campus              @relation(fields: [campusId], references: [id])
-  name          String
-  levelId       String
-  level         Level               @relation(fields: [levelId], references: [id])
+  id              String              @id @default(cuid())
+  campusId        String
+  campus          Campus              @relation(fields: [campusId], references: [id])
+  name            String
+  levelId         String
+  level           Level               @relation(fields: [levelId], references: [id])
   /// The unit of the open `ClassUnitRun` (kept in step with it), for quick reads.
-  currentUnitId String?
-  currentUnit   Unit?               @relation(fields: [currentUnitId], references: [id])
+  currentUnitId   String?
+  currentUnit     Unit?               @relation(fields: [currentUnitId], references: [id])
   /// Next lesson number in the current unit (1–40).
-  nextLesson    Int                 @default(1)
-  schoolYear    String
+  nextLesson      Int                 @default(1)
+  schoolYear      String
   /// ISO weekdays with an English lesson (1 = Monday … 7 = Sunday).
-  lessonDays    Int[]               @default([1, 2, 3, 4])
-  status        ClassStatus         @default(ACTIVE)
-  endedAt       DateTime?
-  mergedIntoId  String?
-  mergedInto    Class?              @relation("ClassMerge", fields: [mergedIntoId], references: [id])
-  mergedFrom    Class[]             @relation("ClassMerge")
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
-  unitRuns      ClassUnitRun[]
-  enrollments   Enrollment[]
-  teachers      TeacherAssignment[]
-  lessonRuns    LessonRun[]
-  observations  Observation[]
-  listeningRuns ClassListeningRun[]
+  lessonDays      Int[]               @default([1, 2, 3, 4])
+  status          ClassStatus         @default(ACTIVE)
+  endedAt         DateTime?
+  mergedIntoId    String?
+  mergedInto      Class?              @relation("ClassMerge", fields: [mergedIntoId], references: [id])
+  mergedFrom      Class[]             @relation("ClassMerge")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  unitRuns        ClassUnitRun[]
+  enrollments     Enrollment[]
+  teachers        TeacherAssignment[]
+  /// Invited teachers who have not signed in yet.
+  invitedTeachers InviteAssignment[]
+  lessonRuns      LessonRun[]
+  observations    Observation[]
+  listeningRuns   ClassListeningRun[]
 
   @@unique([campusId, name, schoolYear])
 }

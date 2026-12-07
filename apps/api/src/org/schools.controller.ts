@@ -29,6 +29,8 @@ import { MailService } from '../mail/mail.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { requireSchool } from './school-access.js';
 
+const activeClassOf = (schoolId: string) => ({ campus: { schoolId }, status: 'ACTIVE' as const });
+
 /** Schools (HQ admins) and the people who work at each school (its school admins). */
 @Controller('schools')
 export class SchoolsController {
@@ -102,7 +104,16 @@ export class SchoolsController {
       this.db.staffInvite.findMany({
         where: { schoolId, acceptedAt: null },
         orderBy: { createdAt: 'desc' },
-        select: { id: true, email: true, schoolRole: true, createdAt: true },
+        select: {
+          id: true,
+          email: true,
+          schoolRole: true,
+          createdAt: true,
+          assignments: {
+            where: { class: { campus: { schoolId }, status: 'ACTIVE' } },
+            select: { class: { select: { id: true, name: true } } },
+          },
+        },
       }),
     ]);
     return { members, invites };
@@ -170,6 +181,15 @@ export class SchoolsController {
     return member;
   }
 
+  /** Checks the classes are active classes of the school; returns them without duplicates. */
+  private async activeClassIds(schoolId: string, ids: string[]): Promise<string[]> {
+    const classIds = [...new Set(ids)];
+    const found = await this.db.class.count({ where: { id: { in: classIds }, ...activeClassOf(schoolId) } });
+    if (found !== classIds.length)
+      throw new BadRequestException('Classes must be active classes of this school');
+    return classIds;
+  }
+
   /** The active classes of this school someone teaches; ended classes keep their teachers. */
   @Put(':schoolId/staff/:userId/classes')
   async setStaffClasses(
@@ -181,11 +201,8 @@ export class SchoolsController {
     requireSchool(user, schoolId, true);
     const member = await this.db.schoolStaff.findUnique({ where: { userId_schoolId: { userId, schoolId } } });
     if (!member) throw new NotFoundException('This person does not work at this school');
-    const classIds = [...new Set(body.classIds)];
-    const active = { campus: { schoolId }, status: 'ACTIVE' as const };
-    const found = await this.db.class.count({ where: { id: { in: classIds }, ...active } });
-    if (found !== classIds.length)
-      throw new BadRequestException('Classes must be active classes of this school');
+    const classIds = await this.activeClassIds(schoolId, body.classIds);
+    const active = activeClassOf(schoolId);
     await this.db.$transaction([
       this.db.teacherAssignment.deleteMany({
         where: { userId, classId: { notIn: classIds }, class: active },
@@ -199,6 +216,35 @@ export class SchoolsController {
       ),
     ]);
     await audit(this.db, user.id, 'school-staff-classes', userId, { schoolId, classIds });
+    return { classIds };
+  }
+
+  /** The active classes of this school an invited person teaches once they first sign in. */
+  @Put(':schoolId/invites/:id/classes')
+  async setInviteClasses(
+    @CurrentUser() user: StaffUser,
+    @Param('schoolId') schoolId: string,
+    @Param('id') id: string,
+    @Body(new ZodBody(staffClassesInput)) body: z.infer<typeof staffClassesInput>,
+  ) {
+    requireSchool(user, schoolId, true);
+    const invite = await this.db.staffInvite.findFirst({ where: { id, schoolId, acceptedAt: null } });
+    if (!invite) throw new NotFoundException('This invite is not open at this school');
+    const classIds = await this.activeClassIds(schoolId, body.classIds);
+    const active = activeClassOf(schoolId);
+    await this.db.$transaction([
+      this.db.inviteAssignment.deleteMany({
+        where: { inviteId: id, classId: { notIn: classIds }, class: active },
+      }),
+      ...classIds.map((classId) =>
+        this.db.inviteAssignment.upsert({
+          where: { inviteId_classId: { inviteId: id, classId } },
+          update: {},
+          create: { inviteId: id, classId },
+        }),
+      ),
+    ]);
+    await audit(this.db, user.id, 'invite-classes', invite.email, { schoolId, classIds });
     return { classIds };
   }
 

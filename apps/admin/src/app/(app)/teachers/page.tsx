@@ -40,6 +40,40 @@ export default function TeachersPage() {
   return <SchoolPage>{(school) => <TeachersView key={school.id} school={school} />}</SchoolPage>;
 }
 
+/** One person on the list: someone who works at the school, or someone invited who has not signed in yet. */
+interface StaffRow {
+  key: string;
+  /** Invited people have no name yet; their email stands in. */
+  name: string;
+  email: string;
+  role: SchoolRole | null;
+  classes: { id: string; name: string }[];
+  member?: SchoolStaffMember;
+  invite?: SchoolInvite;
+}
+
+/** Signed-in people by name, then open invites, newest first. */
+function staffRows(members: SchoolStaffMember[], invites: SchoolInvite[]): StaffRow[] {
+  return [
+    ...members.map((member) => ({
+      key: member.user.id,
+      name: member.user.name,
+      email: member.user.email,
+      role: member.role,
+      classes: member.user.assignments.map((item) => item.class),
+      member,
+    })),
+    ...invites.map((invite) => ({
+      key: invite.id,
+      name: invite.email,
+      email: invite.email,
+      role: invite.schoolRole,
+      classes: invite.assignments.map((item) => item.class),
+      invite,
+    })),
+  ];
+}
+
 /** "Teaches no class" in the class filter. */
 const NO_CLASS = 'none';
 
@@ -51,52 +85,61 @@ function TeachersView({ school }: { school: School }) {
   const [role, setRole] = useState<SchoolRole | ''>('');
   const [classId, setClassId] = useState('');
 
-  const all = staff.data?.members ?? [];
+  const all = staffRows(staff.data?.members ?? [], staff.data?.invites ?? []);
   const classes = [
-    ...new Map(
-      all.flatMap(({ user }) => user.assignments.map((item) => [item.class.id, item.class])),
-    ).values(),
+    ...new Map(all.flatMap((row) => row.classes.map((item) => [item.id, item]))).values(),
   ].sort((a, b) => a.name.localeCompare(b.name));
   const term = search.trim().toLowerCase();
   const shown = all.filter(
-    ({ user, ...member }) =>
-      (!term || `${user.name} ${user.email}`.toLowerCase().includes(term)) &&
-      (!role || member.role === role) &&
+    (row) =>
+      (!term || `${row.name} ${row.email}`.toLowerCase().includes(term)) &&
+      (!role || row.role === role) &&
       (!classId ||
-        (classId === NO_CLASS
-          ? user.assignments.length === 0
-          : user.assignments.some((item) => item.class.id === classId))),
+        (classId === NO_CLASS ? row.classes.length === 0 : row.classes.some((item) => item.id === classId))),
   );
 
-  const memberColumns: Column<SchoolStaffMember>[] = [
+  const columns: Column<StaffRow>[] = [
     {
       header: 'Person',
-      cell: ({ user }) => (
-        <>
-          <p className="font-semibold text-bark-900">
-            {user.name} {user.id === me.user.id ? <Badge>you</Badge> : null}{' '}
-            {user.active ? null : <Badge tone="bark">account turned off</Badge>}
-          </p>
-          <p className="text-xs text-bark-500">{user.email}</p>
-        </>
-      ),
+      cell: (row) =>
+        row.member ? (
+          <>
+            <p className="font-semibold text-bark-900">
+              {row.name} {row.member.user.id === me.user.id ? <Badge>you</Badge> : null}{' '}
+              {row.member.user.active ? null : <Badge tone="bark">account turned off</Badge>}
+            </p>
+            <p className="text-xs text-bark-500">{row.email}</p>
+          </>
+        ) : (
+          <>
+            <p className="font-semibold text-bark-900">
+              {row.email} <Badge tone="sun">Invited</Badge>
+            </p>
+            <p className="text-xs text-bark-500">
+              Invited {formatDate(row.invite!.createdAt)} · not signed in yet
+            </p>
+          </>
+        ),
     },
     {
       header: 'Role',
-      cell: (member) => (
-        <Badge tone={member.role === 'SCHOOL_ADMIN' ? 'leaf' : 'neutral'}>{ROLE_LABEL[member.role]}</Badge>
-      ),
+      cell: (row) =>
+        row.role ? (
+          <Badge tone={row.role === 'SCHOOL_ADMIN' ? 'leaf' : 'neutral'}>{ROLE_LABEL[row.role]}</Badge>
+        ) : (
+          'No role'
+        ),
     },
     {
       header: 'Classes',
-      cell: ({ user }) =>
-        user.assignments.length ? (
+      cell: (row) =>
+        row.classes.length ? (
           <span className="text-xs">
-            {user.assignments.map((item, index) => (
-              <span key={item.class.id}>
+            {row.classes.map((item, index) => (
+              <span key={item.id}>
                 {index > 0 ? ', ' : null}
-                <Link href={`/classes/${item.class.id}`} className="text-leaf-700 hover:underline">
-                  {item.class.name}
+                <Link href={`/classes/${item.id}`} className="text-leaf-700 hover:underline">
+                  {item.name}
                 </Link>
               </span>
             ))}
@@ -107,15 +150,6 @@ function TeachersView({ school }: { school: School }) {
     },
   ];
 
-  const inviteColumns: Column<SchoolInvite>[] = [
-    {
-      header: 'Email',
-      cell: (invite) => <span className="font-semibold text-bark-900">{invite.email}</span>,
-    },
-    { header: 'Role', cell: (invite) => (invite.schoolRole ? ROLE_LABEL[invite.schoolRole] : 'No role') },
-    { header: 'Invited', cell: (invite) => <span className="text-xs">{formatDate(invite.createdAt)}</span> },
-  ];
-
   return (
     <div>
       <PageHeader
@@ -124,7 +158,8 @@ function TeachersView({ school }: { school: School }) {
         actions={<Button onClick={() => setAdding(true)}>+ Add teacher</Button>}
       >
         Teachers and school admins of this school sign in with Google. Add their email; someone without an
-        account gets an invite. Choose the classes each one teaches from their ⋯ menu.
+        account gets an invite. Choose the classes each one teaches from their ⋯ menu, even before an invited
+        person first signs in.
       </PageHeader>
       {staff.isPending ? <Spinner label="Loading teachers" /> : null}
       {staff.error ? <ErrorNotice error={staff.error} /> : null}
@@ -165,10 +200,10 @@ function TeachersView({ school }: { school: School }) {
             <ListCount shown={shown.length} total={all.length} noun="people" />
             <DataTable
               label="Teachers"
-              columns={memberColumns}
+              columns={columns}
               rows={shown}
-              rowKey={(member) => member.user.id}
-              muted={(member) => !member.user.active}
+              rowKey={(row) => row.key}
+              muted={(row) => Boolean(row.member && !row.member.user.active)}
               empty={
                 all.length === 0 ? (
                   <EmptyState title="No teachers yet">Add the first teacher with “+ Add teacher”.</EmptyState>
@@ -176,23 +211,15 @@ function TeachersView({ school }: { school: School }) {
                   'Nobody matches these filters'
                 )
               }
-              actions={(member) => <MemberActions schoolId={school.id} member={member} />}
+              actions={(row) =>
+                row.member ? (
+                  <MemberActions schoolId={school.id} member={row.member} />
+                ) : (
+                  <InviteActions schoolId={school.id} invite={row.invite!} />
+                )
+              }
             />
           </div>
-          {staff.data.invites.length ? (
-            <section>
-              <h2 className="mb-3 font-bold">Waiting for first sign-in</h2>
-              <DataTable
-                label="Open invites"
-                columns={inviteColumns}
-                rows={staff.data.invites}
-                rowKey={(invite) => invite.id}
-                minWidth="32rem"
-                empty="No open invites"
-                actions={(invite) => <InviteActions schoolId={school.id} invite={invite} />}
-              />
-            </section>
-          ) : null}
         </div>
       ) : null}
       {adding ? <AddStaffDialog schoolId={school.id} onClose={() => setAdding(false)} /> : null}
@@ -250,7 +277,15 @@ function MemberActions({ schoolId, member }: { schoolId: string; member: SchoolS
           { label: 'Remove from school', onSelect: () => setOpen('remove'), danger: true },
         ]}
       />
-      {open === 'classes' ? <ClassesDialog schoolId={schoolId} member={member} onClose={close} /> : null}
+      {open === 'classes' ? (
+        <ClassesDialog
+          schoolId={schoolId}
+          name={user.name}
+          assigned={user.assignments.map((item) => item.class.id)}
+          url={`/schools/${schoolId}/staff/${user.id}/classes`}
+          onClose={close}
+        />
+      ) : null}
       <FormDialog
         open={open === 'role'}
         title={`Role of ${user.name}`}
@@ -282,27 +317,28 @@ function MemberActions({ schoolId, member }: { schoolId: string; member: SchoolS
 /** The active classes of the school this person teaches, ticked in one list. */
 function ClassesDialog({
   schoolId,
-  member,
+  name,
+  assigned,
+  url,
   onClose,
 }: {
   schoolId: string;
-  member: SchoolStaffMember;
+  name: string;
+  /** Ids of the active classes they teach now. */
+  assigned: string[];
+  /** Where the chosen classes are saved. */
+  url: string;
   onClose: () => void;
 }) {
-  const { user } = member;
-  const assigned = user.assignments.map((item) => item.class.id);
   const classes = useSchoolClasses(schoolId, 'ACTIVE');
   const [chosen, setChosen] = useState(assigned);
-  const save = useApiMutation(
-    () => api.put(`/schools/${schoolId}/staff/${user.id}/classes`, { classIds: chosen }),
-    staffKeys(schoolId),
-  );
+  const save = useApiMutation(() => api.put(url, { classIds: chosen }), staffKeys(schoolId));
   const unchanged = chosen.slice().sort().join() === assigned.slice().sort().join();
 
   return (
     <FormDialog
       open
-      title={`Classes of ${user.name}`}
+      title={`Classes of ${name}`}
       submitLabel="Save classes"
       busy={save.isPending}
       error={save.error}
@@ -322,7 +358,7 @@ function ClassesDialog({
         </EmptyState>
       ) : null}
       <fieldset className="flex flex-col gap-2">
-        <legend className="sr-only">Classes {user.name} teaches</legend>
+        <legend className="sr-only">Classes {name} teaches</legend>
         {classes.data?.map((klass) => (
           <label key={klass.id} className="flex items-center gap-2 text-sm">
             <input
@@ -346,29 +382,43 @@ function ClassesDialog({
 }
 
 function InviteActions({ schoolId, invite }: { schoolId: string; invite: SchoolInvite }) {
-  const [cancelling, setCancelling] = useState(false);
+  const [open, setOpen] = useState<'classes' | 'cancel' | null>(null);
   const cancel = useApiMutation(
     () => api.del(`/schools/${schoolId}/invites/${invite.id}`),
-    [orgKeys.schoolStaff(schoolId)],
+    staffKeys(schoolId),
   );
+  const close = () => setOpen(null);
   return (
     <>
       <RowMenu
         label={`Actions for ${invite.email}`}
-        actions={[{ label: 'Cancel invite', onSelect: () => setCancelling(true), danger: true }]}
+        actions={[
+          { label: 'Classes they teach', onSelect: () => setOpen('classes') },
+          { label: 'Cancel invite', onSelect: () => setOpen('cancel'), danger: true },
+        ]}
       />
+      {open === 'classes' ? (
+        <ClassesDialog
+          schoolId={schoolId}
+          name={invite.email}
+          assigned={invite.assignments.map((item) => item.class.id)}
+          url={`/schools/${schoolId}/invites/${invite.id}/classes`}
+          onClose={close}
+        />
+      ) : null}
       <ConfirmDialog
-        open={cancelling}
+        open={open === 'cancel'}
         title="Cancel invite"
         confirmLabel="Cancel invite"
         danger
         busy={cancel.isPending}
         error={cancel.error}
-        onClose={() => setCancelling(false)}
-        onConfirm={() => cancel.mutate(undefined, { onSuccess: () => setCancelling(false) })}
+        onClose={close}
+        onConfirm={() => cancel.mutate(undefined, { onSuccess: close })}
       >
         <p>
-          <strong>{invite.email}</strong> can no longer sign in with this invite.
+          <strong>{invite.email}</strong> can no longer sign in with this invite, and the classes chosen for
+          them are cleared.
         </p>
       </ConfirmDialog>
     </>

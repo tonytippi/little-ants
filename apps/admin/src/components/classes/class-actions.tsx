@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { Badge } from '@little-ants/ui/badge';
 import { Button } from '@little-ants/ui/button';
 import { EmptyState, ErrorNotice, Spinner } from '@little-ants/ui/feedback';
 import { Field, Select } from '@little-ants/ui/field';
@@ -105,17 +106,24 @@ function EditClassDialog({ klass, schoolId, onClose }: DialogProps) {
 
 const sameIds = (a: string[], b: string[]): boolean => a.slice().sort().join() === b.slice().sort().join();
 
-/** Teachers of the class, chosen among the people who work at its school. */
+/** Ticks one id on or off in a list of chosen ids. */
+const toggle = (ids: string[], id: string, on: boolean): string[] =>
+  on ? [...ids, id] : ids.filter((item) => item !== id);
+
+/** Teachers of the class, chosen among the people who work at its school and those invited to it. */
 function TeachersDialog({ klass, schoolId, onClose }: DialogProps) {
   const assigned = klass.teachers.map((item) => item.user.id);
+  const assignedInvites = klass.invitedTeachers.map((item) => item.invite.id);
   const staff = useSchoolStaff(schoolId);
   const [chosen, setChosen] = useState(assigned);
+  const [chosenInvites, setChosenInvites] = useState(assignedInvites);
   const save = useApiMutation(
-    () => api.put(`/classes/${klass.id}/teachers`, { userIds: chosen }),
+    () => api.put(`/classes/${klass.id}/teachers`, { userIds: chosen, inviteIds: chosenInvites }),
     classKeys(schoolId),
   );
   const members =
     staff.data?.members.filter((member) => member.user.active || chosen.includes(member.user.id)) ?? [];
+  const invites = staff.data?.invites ?? [];
 
   return (
     <FormDialog
@@ -124,13 +132,13 @@ function TeachersDialog({ klass, schoolId, onClose }: DialogProps) {
       submitLabel="Save teachers"
       busy={save.isPending}
       error={save.error}
-      disabled={sameIds(chosen, assigned)}
+      disabled={sameIds(chosen, assigned) && sameIds(chosenInvites, assignedInvites)}
       onClose={onClose}
       onSubmit={() => save.mutate(undefined, { onSuccess: onClose })}
     >
       {staff.isPending ? <Spinner label="Loading teachers" /> : null}
       {staff.error ? <ErrorNotice error={staff.error} /> : null}
-      {staff.data && members.length === 0 ? (
+      {staff.data && members.length === 0 && invites.length === 0 ? (
         <EmptyState title="No teachers yet">
           Add teachers on the{' '}
           <Link href="/teachers" className="font-semibold text-leaf-700 hover:underline">
@@ -146,11 +154,7 @@ function TeachersDialog({ klass, schoolId, onClose }: DialogProps) {
             <input
               type="checkbox"
               checked={chosen.includes(user.id)}
-              onChange={(event) =>
-                setChosen((current) =>
-                  event.target.checked ? [...current, user.id] : current.filter((item) => item !== user.id),
-                )
-              }
+              onChange={(event) => setChosen((current) => toggle(current, user.id, event.target.checked))}
             />
             <span className="font-semibold">{user.name}</span>
             <span className="text-xs text-bark-500">
@@ -159,7 +163,28 @@ function TeachersDialog({ klass, schoolId, onClose }: DialogProps) {
             </span>
           </label>
         ))}
+        {invites.map((invite) => (
+          <label key={invite.id} className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={chosenInvites.includes(invite.id)}
+              onChange={(event) =>
+                setChosenInvites((current) => toggle(current, invite.id, event.target.checked))
+              }
+            />
+            <span className="font-semibold">{invite.email}</span>
+            <Badge tone="sun">Invited</Badge>
+            {invite.schoolRole === 'SCHOOL_ADMIN' ? (
+              <span className="text-xs text-bark-500">school admin</span>
+            ) : null}
+          </label>
+        ))}
       </fieldset>
+      {invites.length ? (
+        <p className="text-xs text-bark-500">
+          Invited people start teaching the class as soon as they first sign in.
+        </p>
+      ) : null}
     </FormDialog>
   );
 }

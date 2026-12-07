@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { StaffUser } from '../src/auth/staff-access.js';
+import { acceptInvite, type StaffUser } from '../src/auth/staff-access.js';
 import { loadEnv } from '../src/config/env.js';
 import { MailService, type MailMessage } from '../src/mail/mail.service.js';
 import { OrgService } from '../src/org/org.service.js';
@@ -226,6 +226,79 @@ describe('schools, campuses, classes and children', () => {
       .set(as(teacher))
       .send({ classIds: [classId] })
       .expect(403);
+  });
+
+  it('lets school admins choose classes for an invited teacher, ready at their first sign-in', async () => {
+    const email = 'invited.ladybug@example.com';
+    const added = await request(server())
+      .post(`/api/schools/${schoolId}/staff`)
+      .set(as(schoolAdmin))
+      .send({ email, role: 'TEACHER' })
+      .expect(201);
+    const inviteId: string = added.body.invite.id;
+
+    // From the class side, next to the signed-in teachers.
+    await request(server())
+      .put(`/api/classes/${classId}/teachers`)
+      .set(as(schoolAdmin))
+      .send({ userIds: [teacher.id], inviteIds: [inviteId] })
+      .expect(200);
+    const klass = await request(server()).get(`/api/classes/${classId}`).set(as(schoolAdmin)).expect(200);
+    expect(klass.body.invitedTeachers).toEqual([{ invite: { id: inviteId, email } }]);
+    // Saving without inviteIds leaves invited teachers as they are.
+    await request(server())
+      .put(`/api/classes/${classId}/teachers`)
+      .set(as(schoolAdmin))
+      .send({ userIds: [teacher.id] })
+      .expect(200);
+    const listed = await request(server())
+      .get(`/api/schools/${schoolId}/classes`)
+      .set(as(schoolAdmin))
+      .expect(200);
+    expect(listed.body[0].invitedTeachers).toHaveLength(1);
+
+    // From the invite side; only active classes of this school, only open invites of this school.
+    const url = `/api/schools/${schoolId}/invites/${inviteId}/classes`;
+    await request(server()).put(url).set(as(schoolAdmin)).send({ classIds: [] }).expect(200);
+    await request(server())
+      .put(url)
+      .set(as(schoolAdmin))
+      .send({ classIds: [classId] })
+      .expect(200);
+    const staff = await request(server())
+      .get(`/api/schools/${schoolId}/staff`)
+      .set(as(schoolAdmin))
+      .expect(200);
+    const invite = staff.body.invites.find((item: { id: string }) => item.id === inviteId);
+    expect(invite.assignments).toEqual([{ class: { id: classId, name: 'Ladybugs' } }]);
+    const foreign = await ctx.prisma.class.findFirstOrThrow({ where: { name: 'Far class' } });
+    await request(server())
+      .put(url)
+      .set(as(schoolAdmin))
+      .send({ classIds: [foreign.id] })
+      .expect(400);
+    await request(server())
+      .put(`/api/schools/${otherSchoolId}/invites/${inviteId}/classes`)
+      .set(as(admin))
+      .send({ classIds: [] })
+      .expect(404);
+    await request(server())
+      .put(`/api/classes/${classId}/teachers`)
+      .set(as(schoolAdmin))
+      .send({ userIds: [], inviteIds: ['c' + 'x'.repeat(24)] })
+      .expect(400);
+
+    // First sign-in: the account joins the school already teaching the class.
+    const user = await ctx.prisma.user.create({ data: { name: 'Invited Ladybug', email } });
+    await acceptInvite(ctx.prisma, user.id, email);
+    const assigned = await ctx.prisma.teacherAssignment.findMany({ where: { userId: user.id } });
+    expect(assigned.map((row) => row.classId)).toEqual([classId]);
+    expect(await ctx.prisma.inviteAssignment.count({ where: { inviteId } })).toBe(0);
+    const mine = await request(server())
+      .get(`/api/schools/${schoolId}/classes`)
+      .set({ [TEST_USER_HEADER]: user.id })
+      .expect(200);
+    expect(mine.body.map((item: { id: string }) => item.id)).toEqual([classId]);
   });
 
   it('changes only the fields a PATCH sends', async () => {
